@@ -1,0 +1,73 @@
+<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>收納箱小管家：即時畫面</title><style>
+:root{--bg:#eef1ee;--card:#fff;--ink:#1d2b26;--sub:#5d6d66;--line:#d5ddd8;--main:#17644c;--on:#fff;--bad:#b3361f;--badbg:#fbe6e0;--ok:#17644c;--okbg:#dff0e8}
+@media(prefers-color-scheme:dark){:root{--bg:#121917;--card:#1c2623;--ink:#e8efec;--sub:#9db0a8;--line:#31403b;--main:#6fd0ac;--on:#0d1f18;--bad:#ff9a84;--badbg:#43231c;--ok:#7fdcb8;--okbg:#173a2e}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+main{max-width:980px;margin:auto;padding:16px;display:grid;gap:16px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+h1{font-size:22px;margin:0}h2{font-size:17px;margin:0 0 10px}
+#net{font-size:14px;color:var(--sub)}
+#sum{font-size:26px;font-weight:700;padding:16px;border-radius:14px;background:var(--okbg);color:var(--ok)}
+#sum.bad{background:var(--badbg);color:var(--bad)}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;min-width:0}
+canvas{width:100%;display:block;border-radius:8px;background:#222}
+canvas.edit{touch-action:none;cursor:crosshair;outline:3px solid var(--main)}
+.cols{display:grid;gap:16px}@media(min-width:760px){.cols{grid-template-columns:3fr 2fr;align-items:start}}
+.box{padding:12px 0;border-top:1px solid var(--line)}.box:first-child{border:0;padding-top:0}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.name{font-weight:700;overflow-wrap:anywhere}
+.tag{font-size:14px;padding:2px 10px;border-radius:99px;white-space:nowrap;background:var(--okbg);color:var(--ok)}
+.tag.bad{background:var(--badbg);color:var(--bad)}.tag.off{background:var(--bg);color:var(--sub)}
+.sub{font-size:14px;color:var(--sub)}
+button{font:inherit;min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button.main{background:var(--main);color:var(--on);border-color:var(--main)}button.red{color:var(--bad)}
+button:focus-visible{outline:3px solid var(--main);outline-offset:2px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+input[type=range]{width:100%;accent-color:var(--main)}
+#log{list-style:none;margin:0;padding:0}#log li{display:flex;gap:12px;padding:6px 0}#log time{color:var(--sub);white-space:nowrap}
+#msg{position:fixed;left:16px;right:16px;bottom:16px;max-width:460px;margin:auto;padding:12px 16px;border-radius:10px;background:var(--ink);color:var(--bg)}
+[hidden]{display:none!important}
+</style>
+</head><body><main>
+<header><div><h1>收納箱小管家</h1><div id="net" role="status">連線中…</div></div></header>
+<div id="sum">等待畫面…</div>
+<div class="cols">
+<section><h2>即時畫面</h2><canvas id="c" width="320" height="240"></canvas><p class="sub" id="when"></p></section>
+<section><h2>每格狀態</h2><div id="list"></div></section></div>
+<section><h2>最近紀錄</h2><ul id="log"></ul></section>
+</main>
+<script src="mqtt.min.js"></script>
+<script>
+const BROKER='wss://broker.hivemq.com:8884/mqtt';
+const TOPIC='boxmon-h93f6sq0oemy'; // 要和 CAM 程式的 LIVE_TOPIC 一樣
+const $=id=>document.getElementById(id),c=$('c'),g=c.getContext('2d');
+let img=null,S=null,last=0,joined=false;
+function el(t,cls,txt){const e=document.createElement(t);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e;}
+function draw(){if(img)g.drawImage(img,0,0,320,240);if(!S)return;g.lineWidth=2;g.font='bold 14px sans-serif';
+ S.boxes.forEach((b,i)=>{const k=b.s==2?'#ff5a3c':b.cal?'#3ddc97':'#ffd23f';g.strokeStyle=k;g.strokeRect(b.x,b.y,b.w,b.h);
+  g.fillStyle=k;g.fillRect(b.x,b.y,20,18);g.fillStyle='#111';g.fillText(i+1,b.x+6,b.y+14);});}
+function label(b){return !b.cal?['尚未校正','off']:b.s==2?['空了','bad']:b.s==1?['有東西','']:['確認中','off'];}
+function render(){const e=S.boxes.filter(b=>b.cal&&b.s==2);
+ $('sum').className=e.length?'bad':'';
+ $('sum').textContent=!S.boxes.some(b=>b.cal)?'還沒設定好格子':e.length?'需要補貨：'+e.map(b=>b.name).join('、'):'目前不用補貨';
+ const L=$('list');L.replaceChildren();if(!S.boxes.length)L.append(el('p','sub','還沒有格子'));
+ S.boxes.forEach((b,i)=>{const d=el('div','box'),r=el('div','row'),[t,k]=label(b);r.append(el('span','name',(i+1)+'. '+b.name),el('span','tag '+k,t));d.append(r);if(b.cal)d.append(el('div','sub','看到色紙 '+b.p+'%'));L.append(d);});
+ const G=$('log');G.replaceChildren();if(!S.events.length)G.append(el('li','sub','還沒有紀錄'));
+ S.events.forEach(v=>{const l=el('li');l.append(el('time','',v.t?new Date(v.t*1000).toLocaleString('zh-TW',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}):'時間未知'),el('span','',v.name+(v.e?' 空了':' 已補貨')));G.append(l);});draw();}
+const q=mqtt.connect(BROKER,{clientId:'boxview-'+Math.random().toString(36).slice(2,12),reconnectPeriod:3000});
+function watch(){if(q.connected&&!document.hidden)q.publish(TOPIC+'/watch','1');}
+q.on('connect',()=>{joined=true;q.subscribe([TOPIC+'/photo',TOPIC+'/status'],watch);});
+q.on('close',()=>{joined=false;});
+q.on('message',async(t,m)=>{try{
+ if(t.endsWith('/status')){const d=JSON.parse(m.toString());if(Array.isArray(d.boxes)&&Array.isArray(d.events)){S=d;render();}}
+ else if(m.length<200000){img=await createImageBitmap(new Blob([m],{type:'image/jpeg'}));last=Date.now();draw();}
+}catch(e){}});
+setInterval(watch,10000);document.addEventListener('visibilitychange',watch);
+const born=Date.now();
+setInterval(()=>{const age=last?Math.round((Date.now()-last)/1000):null,on=age!=null&&age<15;
+ $('net').textContent=!joined?'連線中…':on?'直播中':last||Date.now()-born>15000?'CAM 離線，或直播已關閉':'等待 CAM 回應…';
+ $('when').textContent=last?'畫面時間 '+new Date(last).toLocaleTimeString('zh-TW',{hour12:false})+(on?'':'（不是最新畫面）'):'';
+ c.style.opacity=last&&!on?.4:1;},1000);
+</script></body></html>
